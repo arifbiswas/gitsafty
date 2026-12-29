@@ -43,6 +43,7 @@ async function runInteractiveMenu() {
     { value: 'full', label: 'Scan everything in a folder', hint: 'Also zip/rar files and folders that are not git projects' },
     { value: 'sweep', label: 'Scan all git repos under a folder', hint: 'Quick malware check, e.g. your whole disk' },
     { value: 'clean', label: 'Clean this project', hint: 'Move malware files in this project to quarantine' },
+    { value: 'history', label: 'Clean the git history', hint: 'Find old commits with malware and remove it from them' },
     { value: 'remote', label: 'Scan a GitHub repo before cloning', hint: 'Check a GitHub link without downloading it' },
     { value: 'user', label: 'Scan all repos of a GitHub user', hint: 'Newest first, stops early when repos are clean' },
 
@@ -112,7 +113,7 @@ async function runInteractiveMenu() {
     }
 
     case 'user': {
-      const user = await ask(`\n${colors.bold}${colors.cyan}? GitHub username: ${colors.reset}`);
+      const user = await require('./userScanner').askGitHubUser();
       if (!user) {
         console.log(`${colors.red}No username entered. Aborted.${colors.reset}\n`);
         return;
@@ -140,6 +141,15 @@ async function runInteractiveMenu() {
         console.log(`\n${colors.green}${colors.bold}✔ Cleaned from staging area and moved to quarantine folder (.git/git-safty-quarantine/, kept 1 hour).${colors.reset}\n`);
       } else {
         console.log(`\n${colors.green}${colors.bold}✔ No known malware scripts found in project files.${colors.reset}\n`);
+      }
+      break;
+    }
+
+    case 'history': {
+      try {
+        await require('./historyCleaner').runHistoryClean(process.cwd(), { clean: true, ask });
+      } catch (err) {
+        console.error(`\n${colors.red}${colors.bold}✖ ${err.message}${colors.reset}\n`);
       }
       break;
     }
@@ -273,6 +283,7 @@ async function runInteractiveMenu() {
 }
 
 module.exports = {
+  ask,
   runInteractiveMenu
 };
 

@@ -113,6 +113,26 @@ gitsafty scan
 
 Checks the whole project and removes confirmed malware. Add `--no-clean` to only report.
 
+### Old commits (git history)
+
+A normal scan cleans the files you have now. Malware in old commits stays there. Find it in all branches and tags:
+
+```bash
+gitsafty clean-history
+```
+
+This only shows the infected commits and who made them. To remove the malware from them:
+
+```bash
+gitsafty clean-history --clean
+```
+
+- Your real code in those commits is kept. A commit is removed only if there was nothing but malware in it.
+- A full backup is saved in `.git/gitsafty-history-backup/` first. It contains the malware.
+- Commit ids change, and changed commits lose their signature.
+- Nothing is pushed. GitSafty prints the push commands. Afterwards everyone must clone again, because a push from an old copy brings the malware back.
+- Zip and other archive files in old commits are not opened.
+
 ### All projects in a folder
 
 ```bash
@@ -333,7 +353,8 @@ git config --global --remove-section credential.https://github.com
 | `gitsafty sweep <folder>` | Quick malware check of every git repo under a folder |
 | `gitsafty scan-remote <github url>` | Scan a GitHub repo without downloading it |
 | `gitsafty token` / `set` / `remove` | GitHub token for scanning private repos (saved encrypted) |
-| `gitsafty scan-user <username>` | Scan a GitHub user's repos, newest first, stopping early when clean, and remove malware where you have write access (`--no-fix`: report only) |
+| `gitsafty scan-user [username]` | Scan a GitHub user's repos (without a name it fills in the GitHub user of this PC, which you can change), newest first, stopping early when clean, and remove malware where you have write access (`--no-fix`: report only) |
+| `gitsafty clean-history` | Find commits that added malware; `--clean` removes it from the history (backup first, never pushes) |
 | `gitsafty clean` | Move malware files in this project to quarantine |
 | `gitsafty vault setup` / `status` / `test` / `remove` | Safe GitHub login |
 | `gitsafty action` | Add the check to GitHub Actions |

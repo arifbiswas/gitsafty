@@ -127,6 +127,38 @@ async function getScanToken({ interactive = !!(process.stdin.isTTY && process.st
   return { token: t, source: t ? 'new' : null };
 }
 
+/**
+ * GitHub username this PC is logged in with, in the same order as getScanToken.
+ * Never unlocks or asks for anything. Only an env token needs GitHub to tell its owner.
+ * @returns {Promise<string|null>}
+ */
+async function systemGitHubUser() {
+  const { execFileSync } = require('child_process');
+  const vault = require('./vault');
+  const read = (cmd, args) => {
+    try { return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim(); } catch (_) { return ''; }
+  };
+  const saved = (obj) => obj && obj.meta && obj.meta.username;
+  const sources = [
+    async () => {
+      const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+      const who = token && await vault.fetchGitHubUser(token, 'github.com');
+      return who && who.ok && who.login;
+    },
+    () => read('gh', ['config', 'get', 'user', '-h', 'github.com']),
+    () => saved(vault.readVault()),
+    () => saved(readStore()),
+    () => read('git', ['config', '--get', 'github.user'])
+  ];
+  for (const source of sources) {
+    try {
+      const name = await source();
+      if (name && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(name)) return name;
+    } catch (_) {}
+  }
+  return null;
+}
+
 /** Deletes the saved scan token (overwritten first). */
 function removeScanToken() {
   const p = storePath();
@@ -141,4 +173,4 @@ function scanTokenStatus() {
   return s ? { saved: true, username: s.meta && s.meta.username, protection: s.protector ? s.protector.type : 'passphrase', expiresAt: s.meta && s.meta.tokenExpiresAt, path: storePath() } : { saved: false, path: storePath() };
 }
 
-module.exports = { getScanToken, removeScanToken, scanTokenStatus, storePath };
+module.exports = { getScanToken, systemGitHubUser, removeScanToken, scanTokenStatus, storePath };

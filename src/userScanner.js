@@ -181,6 +181,25 @@ async function scanGitHubUser(userInput, { token, all = false, concurrency = CON
   };
 }
 
+/**
+ * Asks whose repos to scan. The GitHub user of this PC is already typed in:
+ * Enter accepts it, or delete it and type another one.
+ */
+async function askGitHubUser() {
+  const known = await require('./scanToken').systemGitHubUser();
+  const editable = !!(process.stdin.isTTY && process.stdout.isTTY);
+  const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
+  if (known && editable) console.log(`\n${colors.dim}Enter = your own GitHub user. For another user, delete the name and type a new one.${colors.reset}`);
+  const hint = known && !editable ? ` (Enter = ${known})` : '';
+  return new Promise((resolve) => {
+    rl.question(`${colors.bold}${colors.cyan}? GitHub username${hint}: ${colors.reset}`, (answer) => {
+      rl.close();
+      resolve(answer.trim() || (editable ? '' : known || ''));
+    });
+    if (known && editable) rl.write(known);
+  });
+}
+
 async function runUserScan(userInput, { fix = true, all = false } = {}) {
   // Private repos need a login: the one on this PC is used as is; otherwise a token is
   // asked for once (saved encrypted). Skipped -> public repos only.
@@ -266,4 +285,4 @@ async function fixInfected(infected, token) {
   return allFixed;
 }
 
-module.exports = { scanGitHubUser, runUserScan, listUserRepos, nextBatchSize, parseUser, BATCH_STEPS };
+module.exports = { scanGitHubUser, runUserScan, askGitHubUser, listUserRepos, nextBatchSize, parseUser, BATCH_STEPS };

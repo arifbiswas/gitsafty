@@ -42,3 +42,23 @@ describe('saved GitHub token for private repo scans', () => {
     }
   });
 });
+
+describe('GitHub user of this PC', () => {
+  it('comes from the saved token when nothing else is logged in, without unlocking it', async () => {
+    const { systemGitHubUser } = require('../src/scanToken');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-user-'));
+    const keys = ['HOME', 'USERPROFILE', 'PATH', 'Path', 'GITHUB_TOKEN', 'GH_TOKEN'];
+    const old = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+    try {
+      for (const k of keys) delete process.env[k];
+      Object.assign(process.env, { HOME: home, USERPROFILE: home, PATH: home }); // no gh, no git
+      assert.strictEqual(await systemGitHubUser(), null);
+      fs.mkdirSync(path.join(home, '.gitsafty'));
+      fs.writeFileSync(path.join(home, '.gitsafty', 'scan-token.json'), JSON.stringify({ meta: { username: 'octo-dev' } }));
+      assert.strictEqual(await systemGitHubUser(), 'octo-dev');
+    } finally {
+      for (const k of keys) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; }
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
