@@ -43,7 +43,7 @@ async function runInteractiveMenu() {
     { value: 'full', label: 'Scan everything in a folder', hint: 'Also zip/rar files and folders that are not git projects' },
     { value: 'sweep', label: 'Scan all git repos under a folder', hint: 'Quick malware check, e.g. your whole disk' },
     { value: 'clean', label: 'Clean this project', hint: 'Move malware files in this project to quarantine' },
-    { value: 'history', label: 'Clean the git history', hint: 'Find old commits with malware and remove it from them' },
+    { value: 'history', label: 'Clean the git history', hint: 'Remove malware from files and all old commits, then push' },
     { value: 'remote', label: 'Scan a GitHub repo before cloning', hint: 'Check a GitHub link without downloading it' },
     { value: 'user', label: 'Scan all repos of a GitHub user', hint: 'Newest first, stops early when repos are clean' },
 
@@ -147,7 +147,7 @@ async function runInteractiveMenu() {
 
     case 'history': {
       try {
-        await require('./historyCleaner').runHistoryClean(process.cwd(), { clean: true, ask });
+        await require('./historyCleaner').runHistoryClean(process.cwd(), { ask });
       } catch (err) {
         console.error(`\n${colors.red}${colors.bold}✖ ${err.message}${colors.reset}\n`);
       }

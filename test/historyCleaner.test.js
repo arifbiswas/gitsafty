@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { scanHistory, cleanHistory, pushCommands } = require('../src/historyCleaner');
+const { scanHistory, cleanHistory, pushPlan, runHistoryClean } = require('../src/historyCleaner');
 
 // Built at runtime, so this file does not match the malware rules itself.
 const REAL = "module.exports = { content: ['./src/**/*.js'] };";
@@ -71,9 +71,9 @@ describe('History cleaner', () => {
     assert.strictEqual(git('rev-list', '--merges', '--count', 'HEAD'), '1');
     git('fsck', '--strict');
 
-    const cmds = pushCommands(repo, r.refs);
-    assert.strictEqual(cmds.length, 3);
-    for (const c of cmds) git(...c.split(' ').slice(1));
+    const plan = pushPlan(repo, r);
+    assert.deepStrictEqual(plan.map(p => p.name).sort(), ['origin/main', 'origin/side', 'tag v1']);
+    for (const p of plan) git(...p.args);
     assert.deepStrictEqual(scanHistory(remote).infected, []);
     assert.ok(git('ls-remote', 'origin', 'refs/heads/side'));
 
@@ -94,19 +94,75 @@ describe('History cleaner', () => {
     assert.deepStrictEqual(git('log', '--format=%s').split('\n'), ['real', 'first']);
   });
 
-  it('changes nothing with uncommitted work, or when the remote has commits this branch misses', () => {
+  // Runs the whole command quietly, answering its question.
+  const runAll = async (answer, opts) => {
+    const log = console.log;
+    const out = [];
+    console.log = (...a) => out.push(a.join(' '));
+    try { return { code: await runHistoryClean(repo, { ask: async () => answer, ...opts }), out: out.join('\n') }; } finally { console.log = log; }
+  };
+
+  it('one yes: cleans files, commits, cleans history and pushes; unfinished work stays untouched', async () => {
+    write('a.config.js', INFECTED);
+    write('work.txt', 'v1\n');
+    write('staged.txt', 'v1\n');
+    write('.vscode/settings.json', '{}');
+    commit('bad');
+    git('push', '-q', 'origin', 'main');
+    fs.rmSync(path.join(repo, '.vscode'), { recursive: true });
+    write('work.txt', 'half done\n');
+    write('staged.txt', 'staged\n');
+    git('add', 'staged.txt');
+
+    const tip = git('rev-parse', 'HEAD');
+    assert.strictEqual((await runAll('n')).code, 1);
+    assert.strictEqual(git('rev-parse', 'HEAD'), tip, '"no" changes nothing');
+    assert.strictEqual(fs.readFileSync(path.join(repo, 'a.config.js'), 'utf8'), INFECTED);
+
+    const r = await runAll('y');
+    assert.strictEqual(r.code, 0, r.out);
+    assert.deepStrictEqual(scanHistory(remote).infected, []);
+    assert.strictEqual(git('ls-remote', 'origin', 'refs/heads/main').split('\t')[0], git('rev-parse', 'HEAD'));
+    assert.strictEqual(git('show', 'HEAD:a.config.js'), REAL);
+    assert.strictEqual(git('ls-tree', '-r', '--name-only', 'HEAD', '.vscode'), '');
+    assert.deepStrictEqual(git('status', '--porcelain').split('\n').map(l => l.trim().replace(/ +/, ' ')).sort(), ['M staged.txt', 'M work.txt']);
+    assert.strictEqual(git('show', 'HEAD:work.txt'), 'v1');
+    assert.strictEqual(git('show', ':staged.txt'), 'staged');
+    assert.strictEqual((await runAll('y')).code, 0, 'second run: nothing to do');
+  });
+
+  it('takes newer remote commits along, and can be run again after a refused push', async () => {
     write('a.config.js', INFECTED);
     commit('bad');
     write('b.txt', 'b\n');
-    const tip = commit('newer');
+    commit('newer');
     git('push', '-q', 'origin', 'main');
-    write('b.txt', 'edited\n');
-    assert.throws(() => cleanHistory(repo), /uncommitted changes/);
-    assert.strictEqual(fs.readFileSync(path.join(repo, 'b.txt'), 'utf8'), 'edited\n');
-    git('checkout', '-q', '--', 'b.txt');
-    assert.strictEqual(git('rev-parse', 'HEAD'), tip);
     git('reset', '-q', '--hard', 'HEAD~1');
-    assert.throws(() => cleanHistory(repo), /does not have all commits/);
+
+    execFileSync('git', ['config', 'receive.denyNonFastForwards', 'true'], { cwd: remote, env });
+    const refused = await runAll('y');
+    assert.strictEqual(refused.code, 1);
+    assert.match(refused.out, /remote still has malware in: origin\/main/);
+    assert.ok(scanHistory(remote).infected.length);
+
+    execFileSync('git', ['config', 'receive.denyNonFastForwards', 'false'], { cwd: remote, env });
+    const again = await runAll('y');
+    assert.strictEqual(again.code, 0, again.out);
+    assert.deepStrictEqual(scanHistory(remote).infected, []);
+    assert.deepStrictEqual(git('log', '--format=%s', 'origin/main').split('\n'), ['newer', 'bad']);
+  });
+
+  it('changes no branch when local and remote have different commits', () => {
+    write('a.config.js', INFECTED);
+    commit('bad');
+    write('b.txt', 'b\n');
+    commit('theirs');
+    git('push', '-q', 'origin', 'main');
+    git('reset', '-q', '--hard', 'HEAD~1');
+    write('c.txt', 'c\n');
+    const tip = commit('mine');
+    assert.throws(() => cleanHistory(repo), /both have commits the other one misses/);
+    assert.strictEqual(git('rev-parse', 'HEAD'), tip);
   });
 
   it('a clean history is left alone', () => {
