@@ -379,11 +379,7 @@ async function main() {
     case 'scan-github-user': {
       banner();
       let user = args.find((a, i) => i > 0 && !a.startsWith('-'));
-      if (!user) {
-        const readline = require('readline');
-        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        user = await new Promise((resolve) => rl.question(`${colors.bold}${colors.cyan}? GitHub username: ${colors.reset}`, (a) => { rl.close(); resolve(a.trim()); }));
-      }
+      if (!user) user = await require('../src/userScanner').askGitHubUser();
       if (!user) {
         console.error(`\n${colors.red}Error: No GitHub username provided.${colors.reset}\n`);
         process.exit(1);
@@ -513,7 +509,7 @@ ${colors.bold}Commands:${colors.reset}
   ${colors.green}init${colors.reset}         Protect this repo (push + checkout + pull). ${colors.green}init --global${colors.reset}: every repo on this PC
   ${colors.green}scan${colors.reset}         Scan current local repository, staged files & working tree
   ${colors.green}scan-remote${colors.reset}  Scan remote GitHub repository without downloading or cloning
-  ${colors.green}scan-user${colors.reset} <name>  Scan a GitHub user's repos, newest first (batches 10, then 5/3/2/1 while clean; --all: every repo at once; private repos included when logged in); fixes malware with your login (--no-fix: report only)
+  ${colors.green}scan-user${colors.reset} [name]  Scan a GitHub user's repos (no name: suggests the user this PC is logged in with), newest first (batches 10, then 5/3/2/1 while clean; --all: every repo at once; private repos included when logged in); fixes malware with your login (--no-fix: report only)
   ${colors.green}clean${colors.reset}        Quarantine injected malware scripts (.bat, .ps1, trojans)
   ${colors.green}clean-history${colors.reset} [dir]  Find the commits that added malware, in all branches and tags (--clean: remove it from the history; backup first, never pushes)
   ${colors.green}action${colors.reset}       Generate GitHub Actions CI workflow for server-side guard

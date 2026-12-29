@@ -353,7 +353,7 @@ git config --global --remove-section credential.https://github.com
 | `gitsafty sweep <folder>` | Quick malware check of every git repo under a folder |
 | `gitsafty scan-remote <github url>` | Scan a GitHub repo without downloading it |
 | `gitsafty token` / `set` / `remove` | GitHub token for scanning private repos (saved encrypted) |
-| `gitsafty scan-user <username>` | Scan a GitHub user's repos, newest first, stopping early when clean, and remove malware where you have write access (`--no-fix`: report only) |
+| `gitsafty scan-user [username]` | Scan a GitHub user's repos (without a name it fills in the GitHub user of this PC, which you can change), newest first, stopping early when clean, and remove malware where you have write access (`--no-fix`: report only) |
 | `gitsafty clean-history` | Find commits that added malware; `--clean` removes it from the history (backup first, never pushes) |
 | `gitsafty clean` | Move malware files in this project to quarantine |
 | `gitsafty vault setup` / `status` / `test` / `remove` | Safe GitHub login |

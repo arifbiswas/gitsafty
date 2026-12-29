@@ -113,7 +113,7 @@ async function runInteractiveMenu() {
     }
 
     case 'user': {
-      const user = await ask(`\n${colors.bold}${colors.cyan}? GitHub username: ${colors.reset}`);
+      const user = await require('./userScanner').askGitHubUser();
       if (!user) {
         console.log(`${colors.red}No username entered. Aborted.${colors.reset}\n`);
         return;
