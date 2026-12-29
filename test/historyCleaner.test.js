@@ -17,7 +17,7 @@ const TASKS = JSON.stringify({
 
 describe('History cleaner', () => {
   let box, repo, remote;
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull };
+  let env;
   const git = (...a) => execFileSync('git', a, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const write = (f, c) => { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), c); };
   const commit = (m) => { git('add', '-A'); git('commit', '-q', '-m', m); return git('rev-parse', 'HEAD'); };
@@ -26,6 +26,10 @@ describe('History cleaner', () => {
     box = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-hist-'));
     repo = path.join(box, 'repo');
     remote = path.join(box, 'remote.git');
+    // An empty file, not os.devNull: git on Windows can't read that as a config file.
+    const noConfig = path.join(box, 'empty.gitconfig');
+    fs.writeFileSync(noConfig, '');
+    env = { ...process.env, GIT_CONFIG_GLOBAL: noConfig, GIT_CONFIG_SYSTEM: noConfig };
     fs.mkdirSync(repo);
     git('init', '-q', '-b', 'main');
     git('init', '-q', '--bare', remote);
