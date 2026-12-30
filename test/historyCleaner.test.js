@@ -152,7 +152,7 @@ describe('History cleaner', () => {
     assert.deepStrictEqual(git('log', '--format=%s', 'origin/main').split('\n'), ['newer', 'bad']);
   });
 
-  it('changes no branch when local and remote have different commits', () => {
+  it('local and remote have different commits: both are cleaned, no commit is lost', async () => {
     write('a.config.js', INFECTED);
     commit('bad');
     write('b.txt', 'b\n');
@@ -160,9 +160,49 @@ describe('History cleaner', () => {
     git('push', '-q', 'origin', 'main');
     git('reset', '-q', '--hard', 'HEAD~1');
     write('c.txt', 'c\n');
-    const tip = commit('mine');
-    assert.throws(() => cleanHistory(repo), /both have commits the other one misses/);
-    assert.strictEqual(git('rev-parse', 'HEAD'), tip);
+    commit('mine');
+    const r = await runAll('');
+    assert.strictEqual(r.code, 0, r.out);
+    assert.match(r.out, /Run git pull/);
+    assert.deepStrictEqual(scanHistory(repo).infected, []);
+    assert.deepStrictEqual(scanHistory(remote).infected, []);
+    assert.deepStrictEqual(git('log', '--format=%s', 'origin/main').split('\n'), ['theirs', 'bad']);
+    assert.ok(git('log', '--format=%s').split('\n').includes('mine'));
+    git('pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main');
+    assert.strictEqual(git('show', 'HEAD:b.txt') + git('show', 'HEAD:c.txt'), 'bc');
+  });
+
+  it('uncommitted changes in a file that is newer on the remote are kept, the remote is still cleaned', async () => {
+    write('a.config.js', INFECTED);
+    write('work.txt', 'v1\n');
+    commit('bad');
+    write('work.txt', 'v2\n');
+    commit('newer');
+    git('push', '-q', 'origin', 'main');
+    git('reset', '-q', '--hard', 'HEAD~1');
+    write('work.txt', 'half done\n');
+    const r = await runAll('');
+    assert.strictEqual(r.code, 0, r.out);
+    assert.strictEqual(fs.readFileSync(path.join(repo, 'work.txt'), 'utf8'), 'half done\n');
+    assert.deepStrictEqual(scanHistory(repo).infected, []);
+    assert.deepStrictEqual(scanHistory(remote).infected, []);
+    assert.strictEqual(git('show', 'origin/main:work.txt'), 'v2');
+  });
+
+  it('a shallow clone gets its old commits first', async () => {
+    write('a.config.js', INFECTED);
+    commit('bad');
+    write('b.txt', 'b\n');
+    commit('newer');
+    git('push', '-q', 'origin', 'main');
+    execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: remote, env });
+    fs.rmSync(repo, { recursive: true, force: true });
+    execFileSync('git', ['clone', '-q', '--depth', '1', require('url').pathToFileURL(remote).href, repo], { env });
+    git('config', 'user.name', 'Dev');
+    git('config', 'user.email', 'dev@example.com');
+    const r = await runAll('');
+    assert.strictEqual(r.code, 0, r.out);
+    assert.deepStrictEqual(scanHistory(remote).infected, []);
   });
 
   it('a clean history is left alone', () => {

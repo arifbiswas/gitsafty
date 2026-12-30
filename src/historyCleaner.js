@@ -50,6 +50,9 @@ function git(cwd, args, opts) {
 
 const lines = (text) => text.split('\n').filter(Boolean);
 
+/** Is commit b part of the history of a? */
+const contains = (cwd, a, b) => run(cwd, ['merge-base', '--is-ancestor', b, a]).ok;
+
 /** Branches, tags and remote branches: [{ ref, oid, type }] */
 function listRefs(cwd) {
   return lines(git(cwd, ['for-each-ref', '--format=%(objectname) %(objecttype) %(symref) %(refname)', 'refs/heads', 'refs/tags', 'refs/remotes']))
@@ -149,7 +152,7 @@ function scanHistory(cwd, tips) {
 
 /** Why the history can't be rewritten right now, or null. */
 function blockedReason(cwd) {
-  if (git(cwd, ['rev-parse', '--is-shallow-repository']).trim() === 'true') return 'This is a shallow clone. Run: git fetch --unshallow';
+  if (isShallow(cwd)) return 'This is a shallow clone. Run: git fetch --unshallow';
   const gitDir = path.resolve(cwd, toUtf8(git(cwd, ['rev-parse', '--git-dir'])).trim());
   if (['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'].some(f => fs.existsSync(path.join(gitDir, f)))) {
     return 'A merge, rebase, cherry-pick, revert or bisect is not finished. Finish or abort it first.';
@@ -296,12 +299,13 @@ function writeBackupBundle(cwd) {
  * Removes the malware from every commit. Throws (and changes no branch) when it is not safe.
  * @param {string} cwd repo root
  * @param {object} [scan] result of scanHistory
- * @param {boolean} [tipIsCleanup] the current commit is the cleanup commit of commitCleanFiles
+ * @param {{ tipIsCleanup?: boolean, keepBehind?: boolean }} [opts] tipIsCleanup: the current commit is the
+ *   cleanup commit of commitCleanFiles. keepBehind: do not bring the current branch up to date.
  */
-function cleanHistory(cwd, scan = scanHistory(cwd), tipIsCleanup = false) {
+function cleanHistory(cwd, scan = scanHistory(cwd), { tipIsCleanup = false, keepBehind = false } = {}) {
   const reason = blockedReason(cwd);
   if (reason) throw new Error(reason);
-  if (!scan.infected.some(v => v.fixable)) return { changed: false, refs: [], rewritten: 0, dropped: 0, signatures: 0, backup: null, cleanupCommit: null };
+  if (!scan.infected.some(v => v.fixable)) return { changed: false, refs: [], rewritten: 0, dropped: 0, signatures: 0, backup: null, cleanupCommit: null, needPull: [] };
 
   const refs = listRefs(cwd);
   const { map, rewritten, dropped, signatures } = rewriteCommits(cwd, scan.commits, scan.infected);
@@ -311,13 +315,15 @@ function cleanHistory(cwd, scan = scanHistory(cwd), tipIsCleanup = false) {
   const cleanupCommit = tipIsCleanup ? tip.newOid : null;
 
   // Compare the cleaned histories: this also works when only the push failed last time.
-  const contains = (a, b) => run(cwd, ['merge-base', '--is-ancestor', b, a]).ok;
+  const needPull = [];
   for (const r of cleaned.filter(x => x.newOid !== x.oid)) {
     const { branch } = remoteBranch(cwd, r.ref);
     const local = branch && cleaned.find(x => x.ref === `refs/heads/${branch}`);
-    if (!local || contains(local.newOid, r.newOid)) continue;
-    if (!contains(r.newOid, local.newOid)) {
-      throw new Error(`Branch ${toUtf8(branch)} and ${toUtf8(r.ref.slice(13))} both have commits the other one misses. Update it first: git switch ${toUtf8(branch)} && git pull`);
+    if (!local || contains(cwd, local.newOid, r.newOid)) continue;
+    // Both have commits the other one misses: each side is cleaned on its own, nothing is merged.
+    if (!contains(cwd, r.newOid, local.newOid) || (keepBehind && local.ref === head)) {
+      needPull.push(toUtf8(branch));
+      continue;
     }
     local.newOid = r.newOid; // only behind: take the newer commits along
   }
@@ -345,7 +351,7 @@ function cleanHistory(cwd, scan = scanHistory(cwd), tipIsCleanup = false) {
     if (current) run(cwd, ['read-tree', '-m', '-u', current.newOid, current.oid]);
     throw err;
   }
-  return { changed: true, refs: moved, rewritten, dropped, signatures, backup, cleanupCommit };
+  return { changed: true, refs: moved, rewritten, dropped, signatures, backup, cleanupCommit, needPull };
 }
 
 const quote = (s) => (/^[\w./:@=+-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
@@ -392,16 +398,31 @@ function commitCleanFiles(cwd, scan) {
   return { committed: mine.map(toUtf8), kept: kept.map(toUtf8) };
 }
 
-/** Brings the current branch up to date when it only misses commits of its remote branch. */
+/**
+ * Brings the current branch up to date when it only misses commits of its remote branch.
+ * @returns {boolean} false when uncommitted changes are in the way (nothing is changed then)
+ */
 function fastForward(cwd) {
   const branch = git(cwd, ['symbolic-ref', 'HEAD']).trim().slice('refs/heads/'.length);
   for (const r of listRefs(cwd).filter(x => remoteBranch(cwd, x.ref).branch === branch)) {
     const behind = git(cwd, ['rev-parse', 'HEAD']).trim() !== r.oid && run(cwd, ['merge-base', '--is-ancestor', 'HEAD', r.oid]).ok;
     if (!behind) continue;
     const m = run(cwd, ['read-tree', '-m', '-u', 'HEAD', r.oid]);
-    if (!m.ok) throw new Error(`Your uncommitted changes are in files that also changed on the remote. Commit them and run git pull first. (${m.err.split('\n')[0]})`);
+    if (!m.ok) return false;
     git(cwd, ['update-ref', '-m', 'gitsafty: fast-forward', 'HEAD', r.oid]);
   }
+  return true;
+}
+
+const isShallow = (cwd) => git(cwd, ['rev-parse', '--is-shallow-repository']).trim() === 'true';
+
+/** Gets the newest commits of every remote, and the old ones a shallow clone misses. */
+function fetchAll(cwd) {
+  let f = run(cwd, ['fetch', '--all', '--quiet']);
+  for (const remote of lines(git(cwd, ['remote'])).map(toUtf8)) {
+    if (f.ok && isShallow(cwd)) f = run(cwd, ['fetch', '--quiet', '--unshallow', remote]);
+  }
+  if (!f.ok) throw new Error(`Could not reach the remote, the git history was not changed. Clean only this PC with: gitsafty clean-history --no-push\n${f.err}`);
 }
 
 /** refs/remotes/<remote>/<branch> -> { remote, branch } (remote names may contain "/") */
@@ -423,7 +444,9 @@ function pushPlan(cwd, result) {
   for (const r of result.refs) {
     const { remote, branch } = remoteBranch(cwd, r.ref);
     if (!remote) continue;
-    const local = locals.has(`refs/heads/${branch}`) ? `refs/heads/${branch}` : null;
+    // A local branch that misses commits of the remote is not pushed: that would delete them.
+    const mine = locals.get(`refs/heads/${branch}`);
+    const local = mine && contains(cwd, mine, r.newOid) ? `refs/heads/${branch}` : null;
     const source = local || `${CLEAN_REMOTE_REFS}${r.ref.slice(13)}`;
     // Work that was never pushed goes through the normal push checks (secrets, .env).
     const own = local ? lines(git(cwd, ['rev-list', local, '--not', r.newOid])).filter(c => c !== result.cleanupCommit) : [];
@@ -468,6 +491,7 @@ function printCleaned(r, files) {
   console.log(`  ${r.rewritten} commit(s) rewritten, ${r.dropped} removed (nothing but malware in them)`);
   if (files.committed.length) console.log(`  Cleaned files saved in git: ${files.committed.join(', ')}`);
   if (files.kept.length) console.log(`  ${yellow}Your other uncommitted changes were left as they are (${files.kept.length} file(s)).${reset}`);
+  if (r.needPull.length) console.log(`  ${yellow}Not up to date with the remote: ${r.needPull.join(', ')}. Run git pull there when this is done.${reset}`);
   if (r.signatures) console.log(`  ${yellow}${r.signatures} commit signature(s) removed: a changed commit can't keep its signature.${reset}`);
   if (r.backup) console.log(`  ${dim}Backup of the old history (contains the malware): ${r.backup}${reset}`);
 }
@@ -510,8 +534,7 @@ async function runHistoryClean(target, { scanOnly = false, yes = false, push = t
 
   if (willPush && canClean) {
     console.log(`${dim}Getting the newest commits from the remote...${reset}`);
-    const f = run(cwd, ['fetch', '--all', '--quiet']);
-    if (!f.ok) throw new Error(`Could not reach the remote, nothing was changed. Clean only this PC with --no-push.\n${f.err}`);
+    fetchAll(cwd);
   }
   console.log(`${cyan}Checking every commit of ${cwd} ...${reset}`);
   let scan = scanHistory(cwd);
@@ -532,17 +555,17 @@ async function runHistoryClean(target, { scanOnly = false, yes = false, push = t
     console.log('  1. Remove the malware from your files and from every old commit (your code is kept, a backup is made first)');
     if (willPush) console.log(`  2. Replace the history on the remote ${yellow}(force push)${reset}. Commits you did not push yet go along.`);
     console.log(`  Commit ids change${willPush ? ', so everyone else on this project must clone it again' : ''}.`);
-    if (!/^y(es)?$/i.test((await ask(`${bold}${cyan}? Do it? (y/N): ${reset}`)).trim())) {
-      console.log(`${dim}Nothing was changed.${reset}\n`);
+    if (!/^(y(es)?)?$/i.test((await ask(`${bold}${cyan}? Do it? (Enter = yes, n = no): ${reset}`)).trim())) {
+      console.log(`${dim}The git history was not changed.${reset}\n`);
       return 1;
     }
   }
 
-  fastForward(cwd);
+  const upToDate = fastForward(cwd);
   const before = git(cwd, ['rev-parse', 'HEAD']).trim();
   const files = commitCleanFiles(cwd, scan);
   if (git(cwd, ['rev-parse', 'HEAD']).trim() !== before) scan = scanHistory(cwd);
-  const result = cleanHistory(cwd, scan, files.committed.length > 0);
+  const result = cleanHistory(cwd, scan, { tipIsCleanup: files.committed.length > 0, keepBehind: !upToDate });
   printCleaned(result, files);
   if (run(cwd, ['rev-parse', '-q', '--verify', 'refs/stash']).ok) {
     console.log(`  ${yellow}⚠ You have a git stash. It keeps old commits on this PC: git stash list${reset}`);

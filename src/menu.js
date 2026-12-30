@@ -42,8 +42,7 @@ async function runInteractiveMenu() {
     { value: 'advanced', label: 'Scan all projects in a folder', hint: 'Malware, hidden backdoors and leaked passwords/keys' },
     { value: 'full', label: 'Scan everything in a folder', hint: 'Also zip/rar files and folders that are not git projects' },
     { value: 'sweep', label: 'Scan all git repos under a folder', hint: 'Quick malware check, e.g. your whole disk' },
-    { value: 'clean', label: 'Clean this project', hint: 'Move malware files in this project to quarantine' },
-    { value: 'history', label: 'Clean the git history', hint: 'Remove malware from files and all old commits, then push' },
+    { value: 'clean', label: 'Clean this project', hint: 'Remove malware from files + git history, then push' },
     { value: 'remote', label: 'Scan a GitHub repo before cloning', hint: 'Check a GitHub link without downloading it' },
     { value: 'user', label: 'Scan all repos of a GitHub user', hint: 'Newest first, stops early when repos are clean' },
 
@@ -142,10 +141,8 @@ async function runInteractiveMenu() {
       } else {
         console.log(`\n${colors.green}${colors.bold}✔ No known malware scripts found in project files.${colors.reset}\n`);
       }
-      break;
-    }
-
-    case 'history': {
+      // Then the old commits: shows them, asks once, cleans and pushes.
+      if (!require('./utils/git').isGitRepo(process.cwd())) break;
       try {
         await require('./historyCleaner').runHistoryClean(process.cwd(), { ask });
       } catch (err) {
