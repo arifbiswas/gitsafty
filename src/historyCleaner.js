@@ -285,10 +285,10 @@ function mapRefTarget(cwd, oid, type, map) {
   return git(cwd, ['hash-object', '-t', 'tag', '-w', '--stdin'], { input: raw }).trim();
 }
 
-function writeBackupBundle(cwd) {
+function writeBackupBundle(cwd, backupTo) {
   const gitDir = path.resolve(cwd, toUtf8(git(cwd, ['rev-parse', '--git-common-dir'])).trim());
-  const dir = path.join(gitDir, 'gitsafty-history-backup');
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = backupTo || path.join(gitDir, 'gitsafty-history-backup');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.bundle`);
   git(cwd, ['bundle', 'create', file, '--all']);
   git(cwd, ['bundle', 'verify', file]);
@@ -299,10 +299,11 @@ function writeBackupBundle(cwd) {
  * Removes the malware from every commit. Throws (and changes no branch) when it is not safe.
  * @param {string} cwd repo root
  * @param {object} [scan] result of scanHistory
- * @param {{ tipIsCleanup?: boolean, keepBehind?: boolean }} [opts] tipIsCleanup: the current commit is the
+ * @param {{ tipIsCleanup?: boolean, keepBehind?: boolean, backupTo?: string }} [opts] tipIsCleanup: the current commit is the
  *   cleanup commit of commitCleanFiles. keepBehind: do not bring the current branch up to date.
+ *   backupTo: folder for the backup (default: inside .git).
  */
-function cleanHistory(cwd, scan = scanHistory(cwd), { tipIsCleanup = false, keepBehind = false } = {}) {
+function cleanHistory(cwd, scan = scanHistory(cwd), { tipIsCleanup = false, keepBehind = false, backupTo } = {}) {
   const reason = blockedReason(cwd);
   if (reason) throw new Error(reason);
   if (!scan.infected.some(v => v.fixable)) return { changed: false, refs: [], rewritten: 0, dropped: 0, signatures: 0, backup: null, cleanupCommit: null, needPull: [] };
@@ -332,7 +333,7 @@ function cleanHistory(cwd, scan = scanHistory(cwd), { tipIsCleanup = false, keep
   const left = moved.length ? scanHistory(cwd, moved.map(r => r.newOid)).infected.filter(v => v.fixable) : [];
   if (left.length) throw new Error(`Malware is still in the cleaned history (${left[0].name}). Nothing was changed.`);
 
-  const backup = writeBackupBundle(cwd);
+  const backup = writeBackupBundle(cwd, backupTo);
 
   // Remote branches are only known to this repo: keep their clean copy under our own ref.
   const updates = moved.map((r) => {
@@ -436,9 +437,10 @@ function remoteBranch(cwd, ref) {
  * tags the remote already has. The lease makes git refuse when somebody pushed in
  * the meantime, so no work of others is overwritten.
  * @param {object} result of cleanHistory
+ * @param {object} [env] extra environment for git (login)
  * @returns {Array<{ name: string, args: string[] }>}
  */
-function pushPlan(cwd, result) {
+function pushPlan(cwd, result, env) {
   const locals = new Map(listRefs(cwd).map(r => [r.ref, r.oid]));
   const plan = [];
   for (const r of result.refs) {
@@ -457,7 +459,7 @@ function pushPlan(cwd, result) {
   }
   const tags = result.refs.filter(r => r.ref.startsWith('refs/tags/'));
   for (const remote of tags.length ? lines(git(cwd, ['remote'])) : []) {
-    const there = new Set(lines(git(cwd, ['ls-remote', '--tags', remote])).map(l => l.split('\t').join(' ')));
+    const there = new Set(lines(git(cwd, ['ls-remote', '--tags', remote], { env })).map(l => l.split('\t').join(' ')));
     for (const t of tags.filter(x => there.has(`${x.oid} ${x.ref}`))) {
       plan.push({
         name: toUtf8(`tag ${t.ref.slice(10)}`),

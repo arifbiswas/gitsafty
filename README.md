@@ -60,7 +60,7 @@ What do you want to do? (↑/↓ move · Enter select · Esc exit)
     Scan all git repos under a folder  Quick malware check, e.g. your whole disk
     Clean this project                 Remove malware from files + git history, then push
     Scan a GitHub repo before cloning  Check a GitHub link without downloading it
-    Scan all repos of a GitHub user    Newest first, stops early when repos are clean
+    Scan all repos of a GitHub user    Remove malware from files + git history on GitHub
 
   Safe GitHub login (stay logged out)
     Turn on safe GitHub login          Touch ID / Windows Hello / password before every push
@@ -186,7 +186,9 @@ gitsafty scan-user <github-username>
 
 Scanning every repo of a big account is slow, so repos are scanned newest first in batches. The first batch has 10 repos. If a batch has malware, the next batch has 10 again. If a batch is clean, the next one is smaller: 5, then 3, then 2, then 1. After a clean batch of 1 the scan stops. To scan every repo at once instead, add `--all` (it never stops early). Repos are scanned 4 at a time. Private repos are always included when there is a GitHub login (see below). The menu asks which one you want (Smart or All repos).
 
-When malware is found, GitSafty removes it on GitHub with the login of this PC (`gh auth login`, `GITHUB_TOKEN` or `GH_TOKEN`). Only confirmed malware is changed: an injected loader is cut out of the file, and a file that is only malware is deleted. Each fix is a separate commit, so the old version stays in the git history. If your login cannot push to a repo, GitSafty tells you that you have no permission and changes nothing. Suspicious items are only reported. Add `--no-fix` to only report. Set `GITHUB_TOKEN` or run `gh auth login` for higher GitHub limits.
+When malware is found, GitSafty removes it on GitHub with the login of this PC (`gh auth login`, `GITHUB_TOKEN` or `GH_TOKEN`). Only confirmed malware is changed: an injected loader is cut out of the file, and a file that is only malware is deleted. If your login cannot push to a repo, GitSafty tells you that you have no permission and changes nothing. Suspicious items are only reported. Add `--no-fix` to only report. Set `GITHUB_TOKEN` or run `gh auth login` for higher GitHub limits.
+
+**Old commits are cleaned too.** All branches and tags of each scanned repo are downloaded into a temporary folder (git data only, nothing is run) and every commit is checked. If old commits have malware, GitSafty lists the repos and asks once (Enter = yes). Then it takes the malware out of every commit, keeps your code, and replaces the history on GitHub with a force push. A backup of each repo is saved first in `~/.gitsafty/history-backup/`. It contains the malware and is not deleted automatically. Afterwards everyone must clone these repos again. `--yes` skips the question. If you answer no, only the newest files are fixed.
 
 **Private repos are scanned too.** For your own account GitSafty lists every repo, private ones included. For an organization it lists every repo your login can see. For another person it lists their public repos plus the private ones you were invited to. This needs a GitHub login, and GitSafty takes the first one it finds:
 
@@ -355,7 +357,7 @@ git config --global --remove-section credential.https://github.com
 | `gitsafty sweep <folder>` | Quick malware check of every git repo under a folder |
 | `gitsafty scan-remote <github url>` | Scan a GitHub repo without downloading it |
 | `gitsafty token` / `set` / `remove` | GitHub token for scanning private repos (saved encrypted) |
-| `gitsafty scan-user [username]` | Scan a GitHub user's repos (without a name it fills in the GitHub user of this PC, which you can change), newest first, stopping early when clean, and remove malware where you have write access (`--no-fix`: report only) |
+| `gitsafty scan-user [username]` | Scan a GitHub user's repos (without a name it fills in the GitHub user of this PC, which you can change), newest first, stopping early when clean, and remove malware from the files and all old commits where you have write access (`--yes`: don't ask, `--no-fix`: report only) |
 | `gitsafty clean-history` | Remove malware from the files and all old commits, then commit and push (`--scan`, `--no-push`, `--yes`) |
 | `gitsafty clean` | Move malware files in this project to quarantine |
 | `gitsafty vault setup` / `status` / `test` / `remove` | Safe GitHub login |

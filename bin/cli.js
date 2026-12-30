@@ -385,7 +385,7 @@ async function main() {
         process.exit(1);
       }
       try {
-        process.exit(await require('../src/userScanner').runUserScan(user, { fix: !args.includes('--no-fix'), all: args.includes('--all') }));
+        process.exit(await require('../src/userScanner').runUserScan(user, { fix: !args.includes('--no-fix'), all: args.includes('--all'), yes: args.includes('--yes') || args.includes('-y') }));
       } catch (err) {
         console.error(`\n${colors.red}${colors.bold}✖ Scan Failed:${colors.reset} ${err.message}\n`);
         process.exit(1);
@@ -510,7 +510,7 @@ ${colors.bold}Commands:${colors.reset}
   ${colors.green}init${colors.reset}         Protect this repo (push + checkout + pull). ${colors.green}init --global${colors.reset}: every repo on this PC
   ${colors.green}scan${colors.reset}         Scan current local repository, staged files & working tree
   ${colors.green}scan-remote${colors.reset}  Scan remote GitHub repository without downloading or cloning
-  ${colors.green}scan-user${colors.reset} [name]  Scan a GitHub user's repos (no name: suggests the user this PC is logged in with), newest first (batches 10, then 5/3/2/1 while clean; --all: every repo at once; private repos included when logged in); fixes malware with your login (--no-fix: report only)
+  ${colors.green}scan-user${colors.reset} [name]  Scan a GitHub user's repos (no name: suggests the user this PC is logged in with), newest first (batches 10, then 5/3/2/1 while clean; --all: every repo at once; private repos included when logged in); checks files and old commits, fixes both with your login (asks once before replacing a history; --yes: don't ask, --no-fix: report only)
   ${colors.green}clean${colors.reset}        Quarantine injected malware scripts (.bat, .ps1, trojans)
   ${colors.green}clean-history${colors.reset} [dir]  Remove malware from the files AND all old commits, then commit and push (asks once; --scan: only show, --no-push, --yes)
   ${colors.green}action${colors.reset}       Generate GitHub Actions CI workflow for server-side guard

@@ -44,7 +44,7 @@ async function runInteractiveMenu() {
     { value: 'sweep', label: 'Scan all git repos under a folder', hint: 'Quick malware check, e.g. your whole disk' },
     { value: 'clean', label: 'Clean this project', hint: 'Remove malware from files + git history, then push' },
     { value: 'remote', label: 'Scan a GitHub repo before cloning', hint: 'Check a GitHub link without downloading it' },
-    { value: 'user', label: 'Scan all repos of a GitHub user', hint: 'Newest first, stops early when repos are clean' },
+    { value: 'user', label: 'Scan all repos of a GitHub user', hint: 'Remove malware from files + git history on GitHub' },
 
     { section: 'Safe GitHub login (stay logged out)' },
     { value: 'vault-on', label: 'Turn on safe GitHub login', hint: 'Touch ID / Windows Hello / password before every push' },
