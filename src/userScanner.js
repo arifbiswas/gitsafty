@@ -10,6 +10,9 @@
 
 const { scanGitHubRepo } = require('./remoteDeepScan');
 const { resolveGitHubToken } = require('./remoteScanner');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { colors } = require('./reporter');
 
 const BATCH_STEPS = [10, 5, 3, 2, 1];
@@ -117,11 +120,13 @@ const CONCURRENCY = 4;
  * @param {string} userInput username, @username or https://github.com/username
  * @param {{ token?: string, all?: boolean, concurrency?: number,
  *   onRepo?: (repo: string, result: object|null, error?: Error) => void,
+ *   history?: (repo: string, token: string|null) => Promise<object>,
  *   onBatch?: (size: number, start: number, total: number) => void }} [opts]
+ *   history: also checks the old commits of a repo, resolves to openHistory's result.
  *   all: every repo at once (4 in parallel), private ones included when there is a login.
  *   Otherwise smart batches 10 -> 5 -> 3 -> 2 -> 1 while clean (each batch in parallel).
  */
-async function scanGitHubUser(userInput, { token, all = false, concurrency = CONCURRENCY, onRepo = () => {}, onBatch = () => {} } = {}) {
+async function scanGitHubUser(userInput, { token, all = false, concurrency = CONCURRENCY, history, onRepo = () => {}, onBatch = () => {} } = {}) {
   const user = parseUser(userInput);
   if (!user) throw new Error(`Invalid GitHub username: "${userInput}"`);
   token = token || resolveGitHubToken();
@@ -138,8 +143,13 @@ async function scanGitHubUser(userInput, { token, all = false, concurrency = CON
       try {
         const res = await scanGitHubRepo(`${r.full_name}/tree/${r.default_branch}`, { token });
         const infected = res.findings.some(isHit);
-        hit = hit || infected;
-        slots[i] = { ...res, repo: r.full_name, private: !!r.private, infected };
+        if (history) {
+          try { res.history = await history(r.full_name, token); } catch (err) { res.historyError = err.message; }
+        }
+        hit = hit || infected || !!(res.history && res.history.scan.infected.length);
+        // GitHub only tells the permissions when there is a login.
+        const canPush = !!token && !r.archived && !(r.permissions && !r.permissions.push);
+        slots[i] = { ...res, repo: r.full_name, private: !!r.private, infected, canPush, archived: !!r.archived };
         onRepo(r.full_name, res);
       } catch (err) {
         slots[i] = { repo: r.full_name, private: !!r.private, error: err.message, findings: [] };
@@ -200,7 +210,24 @@ async function askGitHubUser() {
   });
 }
 
-async function runUserScan(userInput, { fix = true, all = false } = {}) {
+/**
+ * Scans the repos (files and all old commits) and removes the malware on GitHub.
+ * Rewriting the history is asked once for all repos; without a way to ask (and without yes) it is only reported.
+ * @param {{ fix?: boolean, all?: boolean, yes?: boolean, ask?: (q: string) => Promise<string> }} [opts]
+ * @returns {Promise<number>} exit code (0 = clean, 1 = malware left)
+ */
+async function runUserScan(userInput, opts = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gitsafty-user-'));
+  try {
+    return await scanAndFixUser(userInput, opts, tmp);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+async function scanAndFixUser(userInput, { fix = true, all = false, yes = false, ask = process.stdin.isTTY ? require('./menu').ask : undefined }, tmp) {
+  const { openHistory } = require('./remoteHistory');
+  let folders = 0;
   // Private repos need a login: the one on this PC is used as is; otherwise a token is
   // asked for once (saved encrypted). Skipped -> public repos only.
   const { token } = await require('./scanToken').getScanToken();
@@ -208,15 +235,31 @@ async function runUserScan(userInput, { fix = true, all = false } = {}) {
   const summary = await scanGitHubUser(userInput, {
     token,
     all,
+    // Clean repos are not needed any more: free the disk right away.
+    history: async (repo, t) => {
+      const dir = path.join(tmp, String(folders++));
+      let opened = null;
+      try {
+        opened = await openHistory(repo, dir, t);
+        return opened;
+      } finally {
+        if (!opened || !opened.scan.infected.length) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      }
+    },
     onBatch: (size, start, total) => console.log(all
       ? `\n${colors.bold}Scanning all ${total} repos at once${colors.reset} ${colors.dim}(${CONCURRENCY} in parallel)${colors.reset}`
       : `\n${colors.bold}Batch of ${size}${colors.reset} ${colors.dim}(repos ${start + 1}-${start + size} of ${total})${colors.reset}`),
     onRepo: (name, res, err) => {
       if (err) return console.log(`  ${colors.yellow}? ${name}${colors.reset} ${colors.dim}${err.message}${colors.reset}`);
       const bad = res.findings.filter(isHit);
-      if (!bad.length) return console.log(`  ${colors.green}✔ ${name}${colors.reset} ${colors.dim}${res.scannedFiles} files${colors.reset}`);
-      console.log(`  ${colors.red}✖ ${name}${colors.reset} ${colors.red}${bad.length} threat(s)${colors.reset}`);
+      const old = res.history ? res.history.scan.infectedCommits : [];
+      const checked = res.history ? `, ${res.history.scan.commits.length} commits` : '';
+      if (res.historyError) console.log(`  ${colors.yellow}? ${name}: old commits not checked${colors.reset} ${colors.dim}${res.historyError}${colors.reset}`);
+      if (!bad.length && !old.length) return console.log(`  ${colors.green}✔ ${name}${colors.reset} ${colors.dim}${res.scannedFiles} files${checked}${colors.reset}`);
+      console.log(`  ${colors.red}✖ ${name}${colors.reset} ${colors.red}${[bad.length && `${bad.length} threat(s)`, old.length && `${old.length} old commit(s) with malware`].filter(Boolean).join(', ')}${colors.reset}`);
       for (const f of bad.slice(0, 10)) console.log(`     ${colors.red}${f.name}${colors.reset} ${colors.dim}${f.filePath}${colors.reset}`);
+      for (const c of old.slice(0, 10)) console.log(`     ${colors.yellow}${c.oid.slice(0, 8)}${colors.reset} ${c.date} ${c.author}  ${colors.dim}${c.files.join(', ')}${colors.reset}`);
+      if (old.length > 10) console.log(`     ${colors.dim}... and ${old.length - 10} more commits${colors.reset}`);
     }
   });
 
@@ -229,16 +272,84 @@ async function runUserScan(userInput, { fix = true, all = false } = {}) {
   }
   if (summary.limitHit) console.log(`${colors.yellow}⚠ GitHub limit reached: ${summary.skipped} repo(s) not scanned. Try again in an hour.${colors.reset}`);
   else if (summary.skipped) console.log(`${colors.dim}Stopped early: the last batches were clean, ${summary.skipped} older repo(s) not scanned. Scan everything: --all${colors.reset}`);
-  if (!infected.length) {
+  const oldInfected = summary.results.filter(r => r.history && r.history.scan.infected.length);
+  const unchecked = summary.results.filter(r => r.historyError);
+  if (unchecked.length) console.log(`${colors.yellow}⚠ Old commits not checked in: ${unchecked.map(r => r.repo).join(', ')}${colors.reset}`);
+  if (!infected.length && !oldInfected.length) {
     console.log(`${colors.green}${colors.bold}✔ No malware found.${colors.reset}\n`);
     return 0;
   }
-  console.log(`${colors.red}${colors.bold}✖ Malware found in: ${infected.map(r => r.repo).join(', ')}${colors.reset}`);
+  console.log(`${colors.red}${colors.bold}✖ Malware found in: ${summary.results.filter(r => infected.includes(r) || oldInfected.includes(r)).map(r => r.repo).join(', ')}${colors.reset}`);
   if (!fix) {
     console.log(`${colors.dim}Not fixed (--no-fix).${colors.reset}\n`);
     return 1;
   }
-  return (await fixInfected(infected, token)) ? 0 : 1;
+  // History first: that cleans the newest files too. What could not be pushed is still fixed in the files.
+  const historyClean = !oldInfected.length || await cleanHistories(oldInfected, token, { yes, ask });
+  const filesClean = !infected.length || await fixInfected(infected, token);
+  return historyClean && filesClean ? 0 : 1;
+}
+
+/** Removes the malware from all old commits on GitHub. Returns true when every history is clean. */
+async function cleanHistories(repos, token, { yes, ask }) {
+  const { cleanRemoteHistory } = require('./remoteHistory');
+  const { dim, reset, green, yellow, bold, cyan } = colors;
+  const todo = repos.filter(r => r.canPush && r.history.scan.infected.some(v => v.fixable));
+  let allClean = todo.length === repos.length;
+  console.log('');
+  for (const r of repos.filter(x => !todo.includes(x))) {
+    const why = r.archived ? 'the repo is archived, unarchive it on GitHub first'
+      : !token ? 'not logged in to GitHub on this PC, run "gh auth login"'
+        : !r.canPush ? 'no write access, ask the owner to clean it' : 'needs a manual fix';
+    console.log(`  ${yellow}✖ ${r.repo}: old commits not cleaned (${why}).${reset}`);
+  }
+  if (!todo.length) return false;
+
+  if (!yes) {
+    if (!ask) {
+      console.log(`  ${yellow}Old commits were not changed.${reset} Clean them too: ${cyan}gitsafty scan-user <name> --yes${reset}`);
+      return false;
+    }
+    console.log(`${bold}GitSafty will now remove the malware from all old commits of:${reset}`);
+    for (const r of todo) console.log(`  - ${r.repo}`);
+    console.log(`  Your code is kept and a backup is saved on this PC first. The history on GitHub is replaced ${yellow}(force push)${reset}.`);
+    console.log('  Commit ids change, so everyone on these projects must clone again.');
+    if (!/^(y(es)?)?$/i.test((await ask(`${bold}${cyan}? Do it? (Enter = yes, n = no): ${reset}`)).trim())) {
+      console.log(`${dim}Old commits were not changed.${reset}`);
+      return false;
+    }
+  }
+
+  let cleaned = 0;
+  for (const r of todo) {
+    try {
+      const { result, failed } = await cleanRemoteHistory(r.history, token);
+      if (failed.length) {
+        allClean = false;
+        console.log(`  ${yellow}✖ ${r.repo}: could not push ${failed.map(f => f.name).join(', ')}${reset}`);
+        console.log(failed[0].error.split('\n').slice(-6).map(l => `      ${dim}${l}${reset}`).join('\n'));
+        console.log(/workflow/i.test(failed[0].error)
+          ? `      Your login may not change workflow files. Run: ${cyan}gh auth refresh -s workflow${reset} and scan again.`
+          : '      Protected branch? Allow force pushes for it in the repo settings, then scan again.');
+      } else {
+        cleaned++;
+        console.log(`  ${green}✔ ${r.repo}: old commits cleaned and pushed${reset} ${dim}(${result.rewritten} rewritten, ${result.dropped} removed)${reset}`);
+      }
+      console.log(`      ${dim}Backup (contains the malware): ${result.backup}${reset}`);
+      if (r.history.scan.infected.some(v => !v.fixable)) {
+        allClean = false;
+        console.log(`      ${yellow}Some malware needs a manual fix: ${[...new Set(r.history.scan.infected.filter(v => !v.fixable).map(v => v.name))].join(', ')}${reset}`);
+      }
+    } catch (err) {
+      allClean = false;
+      console.log(`  ${yellow}✖ ${r.repo}: ${err.message}${reset}`);
+    }
+  }
+  if (cleaned) {
+    console.log(`\n${bold}Delete the local copies of the cleaned repos and clone them again, on every PC.${reset} A push from an old copy brings the malware back.`);
+    console.log(`${dim}Forks, pull requests and GitHub's cache can still show old commits. GitHub Support can remove those.${reset}`);
+  }
+  return allClean;
 }
 
 /** Removes CONFIRMED malware on GitHub with this PC's login. Returns true when every repo is clean. */
@@ -280,9 +391,9 @@ async function fixInfected(infected, token) {
     }
   }
   console.log(allFixed
-    ? `\n${colors.green}${colors.bold}✔ All malware removed. Run "git pull" in your local copies, and scan the PC that pushed it.${colors.reset}\n`
+    ? `\n${colors.green}${colors.bold}✔ The newest files are clean. Update your local copies, and scan the PC that pushed the malware.${colors.reset}\n`
     : `\n${colors.yellow}${colors.bold}Some repos still need attention (see above).${colors.reset}\n`);
   return allFixed;
 }
 
-module.exports = { scanGitHubUser, runUserScan, askGitHubUser, listUserRepos, nextBatchSize, parseUser, BATCH_STEPS };
+module.exports = { scanGitHubUser, runUserScan, cleanHistories, askGitHubUser, listUserRepos, nextBatchSize, parseUser, BATCH_STEPS };
