@@ -431,7 +431,7 @@ async function main() {
       break;
     }
 
-    // Removes malware from old commits too (scan only without --clean)
+    // Removes malware from files + all old commits, commits and pushes (asks once)
     case 'clean-history':
     case 'history': {
       banner();
@@ -439,7 +439,8 @@ async function main() {
       const { ask } = require('../src/menu');
       const target = args.find((a, i) => i > 0 && !a.startsWith('-')) || process.cwd();
       process.exitCode = await runHistoryClean(target, {
-        clean: args.includes('--clean'),
+        scanOnly: args.includes('--scan'),
+        push: !args.includes('--no-push'),
         yes: args.includes('--yes') || args.includes('-y'),
         ask: process.stdin.isTTY ? ask : undefined
       });
@@ -511,7 +512,7 @@ ${colors.bold}Commands:${colors.reset}
   ${colors.green}scan-remote${colors.reset}  Scan remote GitHub repository without downloading or cloning
   ${colors.green}scan-user${colors.reset} [name]  Scan a GitHub user's repos (no name: suggests the user this PC is logged in with), newest first (batches 10, then 5/3/2/1 while clean; --all: every repo at once; private repos included when logged in); fixes malware with your login (--no-fix: report only)
   ${colors.green}clean${colors.reset}        Quarantine injected malware scripts (.bat, .ps1, trojans)
-  ${colors.green}clean-history${colors.reset} [dir]  Find the commits that added malware, in all branches and tags (--clean: remove it from the history; backup first, never pushes)
+  ${colors.green}clean-history${colors.reset} [dir]  Remove malware from the files AND all old commits, then commit and push (asks once; --scan: only show, --no-push, --yes)
   ${colors.green}action${colors.reset}       Generate GitHub Actions CI workflow for server-side guard
   ${colors.green}demo${colors.reset}         Run a simulated malicious push test in terminal
   ${colors.green}sweep${colors.reset} [dir]  Scan EVERY git repo under a folder and remove confirmed malware

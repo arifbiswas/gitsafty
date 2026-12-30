@@ -58,7 +58,7 @@ What do you want to do? (↑/↓ move · Enter select · Esc exit)
     Scan all projects in a folder      Malware, hidden backdoors and leaked passwords/keys
     Scan everything in a folder        Also zip/rar files and folders that are not git projects
     Scan all git repos under a folder  Quick malware check, e.g. your whole disk
-    Clean this project                 Move malware files in this project to quarantine
+    Clean this project                 Remove malware from files + git history, then push
     Scan a GitHub repo before cloning  Check a GitHub link without downloading it
     Scan all repos of a GitHub user    Newest first, stops early when repos are clean
 
@@ -115,23 +115,25 @@ Checks the whole project and removes confirmed malware. Add `--no-clean` to only
 
 ### Old commits (git history)
 
-A normal scan cleans the files you have now. Malware in old commits stays there. Find it in all branches and tags:
+A normal scan cleans the files you have now. Malware in old commits stays there. This removes it everywhere:
 
 ```bash
 gitsafty clean-history
 ```
 
-This only shows the infected commits and who made them. To remove the malware from them:
+Also in the menu: `gitsafty` → **Clean this project**.
 
-```bash
-gitsafty clean-history --clean
-```
+It shows the infected commits and who made them, asks once (Enter = yes), and then does the rest: cleans the files, commits, cleans all branches and tags, and pushes.
 
-- Your real code in those commits is kept. A commit is removed only if there was nothing but malware in it.
+- Your real code is kept. A commit is removed only if there was nothing but malware in it.
 - A full backup is saved in `.git/gitsafty-history-backup/` first. It contains the malware.
-- Commit ids change, and changed commits lose their signature.
-- Nothing is pushed. GitSafty prints the push commands. Afterwards everyone must clone again, because a push from an old copy brings the malware back.
+- The push is a force push. It stops if somebody pushed in the meantime. Your own commits that were not pushed yet go along.
+- If your branch and the remote both have new commits, each side is cleaned on its own. Run `git pull` afterwards.
+- Uncommitted changes in other files stay as they are. Changes you made in an infected file are committed with the cleanup.
+- Commit ids change, and changed commits lose their signature. Everyone else must clone again, because a push from an old copy brings the malware back.
 - Zip and other archive files in old commits are not opened.
+
+`--scan` only shows the infected commits. `--no-push` cleans only this PC. `--yes` skips the question.
 
 ### All projects in a folder
 
@@ -354,7 +356,7 @@ git config --global --remove-section credential.https://github.com
 | `gitsafty scan-remote <github url>` | Scan a GitHub repo without downloading it |
 | `gitsafty token` / `set` / `remove` | GitHub token for scanning private repos (saved encrypted) |
 | `gitsafty scan-user [username]` | Scan a GitHub user's repos (without a name it fills in the GitHub user of this PC, which you can change), newest first, stopping early when clean, and remove malware where you have write access (`--no-fix`: report only) |
-| `gitsafty clean-history` | Find commits that added malware; `--clean` removes it from the history (backup first, never pushes) |
+| `gitsafty clean-history` | Remove malware from the files and all old commits, then commit and push (`--scan`, `--no-push`, `--yes`) |
 | `gitsafty clean` | Move malware files in this project to quarantine |
 | `gitsafty vault setup` / `status` / `test` / `remove` | Safe GitHub login |
 | `gitsafty action` | Add the check to GitHub Actions |
